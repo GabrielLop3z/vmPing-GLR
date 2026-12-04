@@ -1,6 +1,6 @@
 <item>
-    <version>1.9.4</version>
-    <url>https://github.com/GabrielLop3z/vmPing-GLR/releases/download/v1.9.4/vmPing.zip</url>
+    <version>1.10.0</version>
+    <url>https://github.com/GabrielLop3z/vmPing-GLR/releases/download/v1.10.0/vmPing.zip</url>
     <mandatory>false</mandatory>
-    <changelog>Correccion del error 401 No autorizado al abrir o copiar la URL desde API / Integraciones: ahora Copiar URL y Abrir en navegador incluyen automaticamente la clave API configurada (?key=). Se agrego el boton Copiar clave y la pagina de inicio de la API mantiene la clave en sus enlaces y en la prueba de ping.</changelog>
+    <changelog>Inventario de PCs por WMI restaurado. Las credenciales WMI se solicitan al iniciar la recoleccion y solo se mantienen en memoria; nunca se guardan en disco ni en el codigo. Antes de recolectar se muestra una lista para marcar unicamente los PCs (no servidores POS) y se valida la cuenta en unos pocos equipos, deteniendo el lote si es rechazada para evitar bloqueos. Se agregan columnas y exportacion de fabricante, modelo, serial, sistema operativo, CPU, RAM, IP y MAC.</changelog>
 </item>

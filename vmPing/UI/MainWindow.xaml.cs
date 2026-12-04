@@ -1114,19 +1114,46 @@ namespace vmPing.UI
                     return;
                 }
 
-                lblPortStatus.Text = "Consultando inventario SNMP...";
+                if (ApplicationOptions.InventoryWmiEnabled && !InventoryCredentialStore.HasCredentials)
+                {
+                    var confirm = MessageBox.Show(
+                        $"¿Desea consultar el inventario WMI de '{probe.Hostname}'?\n\nNo continúe si este equipo es un servidor POS o no debe recibir intentos de conexión.",
+                        "Confirmar inventario WMI",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+                    if (confirm != MessageBoxResult.Yes)
+                    {
+                        return;
+                    }
+
+                    var credentialDialog = new InventoryCredentialWindow { Owner = this };
+                    if (credentialDialog.ShowDialog() != true)
+                    {
+                        return;
+                    }
+                    InventoryCredentialStore.Set(credentialDialog.Credentials);
+                }
+
+                lblPortStatus.Text = "Consultando inventario...";
                 lblPortStatus.Foreground = ThemeBrush("Theme.Text.Muted");
 
-                var devices = await InventoryService.CollectAsync(
+                var result = await InventoryService.CollectAsync(
                     new List<string> { probe.Hostname },
+                    InventoryCredentialStore.Current,
                     null,
                     System.Threading.CancellationToken.None);
 
-                var device = devices.FirstOrDefault();
+                var device = result.Devices.FirstOrDefault();
                 if (device != null)
                 {
                     InventoryCache.Set(device);
                     new DeviceInfoWindow(device) { Owner = this }.Show();
+                }
+
+                if (result.AuthenticationAborted)
+                {
+                    InventoryCredentialStore.Clear();
+                    MessageBox.Show(this, result.Message, "Credenciales WMI rechazadas", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
 
                 lblPortStatus.Text = string.Empty;

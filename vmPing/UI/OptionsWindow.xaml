@@ -916,11 +916,27 @@
                                    Style="{StaticResource OptionHeaderTextStyle}"/>
 
                         <TextBlock DockPanel.Dock="Top"
-                                   Text="Consulta informacion de sistema de los equipos monitoreados mediante SNMP (switches, impresoras, firewalls, UPS)."
+                                   Text="Consulta informacion de sistema de los PCs por WMI y de switches, impresoras, firewalls y UPS por SNMP. Las credenciales WMI se piden en tiempo de ejecucion y solo se mantienen en memoria."
                                    Margin="0,12,0,8"
                                    HorizontalAlignment="Left"
                                    TextWrapping="Wrap"
                                    Width="480"
+                                   Foreground="#6B7280"/>
+
+                        <!-- WMI -->
+                        <TextBlock DockPanel.Dock="Top" Text="WMI (PCs)"
+                                   Margin="0,22,0,6"
+                                   Style="{StaticResource OptionSubHeaderTextStyle}"/>
+                        <CheckBox DockPanel.Dock="Top" Name="InventoryWmiEnabledCheck"
+                                  Content="Habilitar recolección por WMI en PCs"
+                                  Margin="0,0,0,8"/>
+                        <TextBlock DockPanel.Dock="Top"
+                                   Text="El dominio, usuario y contraseña se solicitan al iniciar la recolección y no se guardan en vmPing.xml ni en el codigo. Marque solo PCs; nunca servidores POS."
+                                   Margin="0,0,0,8"
+                                   HorizontalAlignment="Left"
+                                   TextWrapping="Wrap"
+                                   Width="480"
+                                   FontSize="11"
                                    Foreground="#6B7280"/>
 
                         <!-- SNMP -->

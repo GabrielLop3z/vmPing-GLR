@@ -219,7 +219,8 @@ namespace vmPing.Classes
                     ? string.Empty
                     : SecretProtector.Protect(ApplicationOptions.ApiKey)),
                 Node("ApiCorsEnabled", ApplicationOptions.ApiCorsEnabled),
-                new XComment(" Inventory "),
+                new XComment(" Inventory (WMI credentials are never stored) "),
+                Node("InventoryWmiEnabled", ApplicationOptions.InventoryWmiEnabled),
                 Node("InventorySnmpEnabled", ApplicationOptions.InventorySnmpEnabled),
                 Node("InventorySnmpCommunity", ApplicationOptions.InventorySnmpCommunity),
                 Node("InventorySnmpPort", ApplicationOptions.InventorySnmpPort),
@@ -616,6 +617,10 @@ namespace vmPing.Classes
             if (options.TryGetValue("ApiCorsEnabled", out optionValue))
             {
                 ApplicationOptions.ApiCorsEnabled = bool.Parse(optionValue);
+            }
+            if (options.TryGetValue("InventoryWmiEnabled", out optionValue))
+            {
+                ApplicationOptions.InventoryWmiEnabled = bool.Parse(optionValue);
             }
             if (options.TryGetValue("InventorySnmpEnabled", out optionValue))
             {

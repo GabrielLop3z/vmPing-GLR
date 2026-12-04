@@ -107,7 +107,8 @@ namespace vmPing.Classes
         public static string ApiKey { get; set; } = string.Empty;
         public static bool ApiCorsEnabled { get; set; } = false;
 
-        // Inventory (SNMP only; WMI was removed for security).
+        // Inventory. WMI credentials are requested at runtime and never persisted.
+        public static bool InventoryWmiEnabled { get; set; } = true;
         public static bool InventorySnmpEnabled { get; set; } = true;
         public static string InventorySnmpCommunity { get; set; } = "public";
         public static int InventorySnmpPort { get; set; } = 161;

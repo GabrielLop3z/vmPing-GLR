@@ -14,6 +14,7 @@
     <Reference Include="PresentationFramework.Aero" />
     <Reference Include="System.DirectoryServices" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Management" />
     <Reference Include="System.Security" />
   </ItemGroup>
 

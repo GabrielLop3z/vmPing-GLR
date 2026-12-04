@@ -356,6 +356,7 @@ namespace vmPing.UI
 
         private void PopulateInventoryOptions()
         {
+            InventoryWmiEnabledCheck.IsChecked = ApplicationOptions.InventoryWmiEnabled;
             InventorySnmpEnabledCheck.IsChecked = ApplicationOptions.InventorySnmpEnabled;
             InventorySnmpCommunityBox.Text = ApplicationOptions.InventorySnmpCommunity ?? string.Empty;
             InventorySnmpPortBox.Text = ApplicationOptions.InventorySnmpPort.ToString();
@@ -386,6 +387,7 @@ namespace vmPing.UI
                 return false;
             }
 
+            ApplicationOptions.InventoryWmiEnabled = InventoryWmiEnabledCheck.IsChecked == true;
             ApplicationOptions.InventorySnmpEnabled = InventorySnmpEnabledCheck.IsChecked == true;
             ApplicationOptions.InventorySnmpCommunity = string.IsNullOrWhiteSpace(InventorySnmpCommunityBox.Text)
                 ? "public"

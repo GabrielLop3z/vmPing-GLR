@@ -18,7 +18,7 @@
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock Text="Inventario de Equipos" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource Theme.Text.Primary}"/>
-            <TextBlock x:Name="lblSubtitle" Text="Recolección manual por SNMP. No se conecta automáticamente." FontSize="12" Foreground="{DynamicResource Theme.Text.Secondary}"/>
+            <TextBlock x:Name="lblSubtitle" Text="Recolección manual por WMI (PCs) con respaldo SNMP. No se conecta automáticamente." FontSize="12" Foreground="{DynamicResource Theme.Text.Secondary}"/>
         </StackPanel>
 
         <!-- Progress -->
@@ -47,9 +47,12 @@
                     <Button x:Name="btnExportExcel" Content="Exportar Excel" Padding="14,6" Margin="0,0,8,0"
                             Background="{DynamicResource Theme.Badge.Background}" BorderBrush="{DynamicResource Theme.Card.Border}"
                             BorderThickness="1" Foreground="{DynamicResource Theme.Text.Primary}" Cursor="Hand" Click="BtnExportExcel_Click"/>
-                    <Button x:Name="btnExportHtml" Content="Exportar HTML" Padding="14,6"
+                    <Button x:Name="btnExportHtml" Content="Exportar HTML" Padding="14,6" Margin="0,0,8,0"
                             Background="{DynamicResource Theme.Badge.Background}" BorderBrush="{DynamicResource Theme.Card.Border}"
                             BorderThickness="1" Foreground="{DynamicResource Theme.Text.Primary}" Cursor="Hand" Click="BtnExportHtml_Click"/>
+                    <Button x:Name="btnForgetCredentials" Content="Olvidar credenciales" Padding="14,6"
+                            Background="{DynamicResource Theme.Badge.Background}" BorderBrush="{DynamicResource Theme.Card.Border}"
+                            BorderThickness="1" Foreground="{DynamicResource Theme.Text.Primary}" Cursor="Hand" Click="BtnForgetCredentials_Click"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -78,15 +81,24 @@
                     </Style>
                 </DataGrid.Resources>
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Host" Binding="{Binding Host}" Width="150"/>
-                    <DataGridTextColumn Header="Alias" Binding="{Binding Alias}" Width="150"/>
-                    <DataGridTextColumn Header="Fuente" Binding="{Binding Source}" Width="100"/>
+                    <DataGridTextColumn Header="Host" Binding="{Binding Host}" Width="140"/>
+                    <DataGridTextColumn Header="Alias" Binding="{Binding Alias}" Width="130"/>
+                    <DataGridTextColumn Header="Fuente" Binding="{Binding Source}" Width="90"/>
                     <DataGridTextColumn Header="Estado" Binding="{Binding IsReachableText}" Width="80"/>
+                    <DataGridTextColumn Header="Fabricante" Binding="{Binding Manufacturer}" Width="120"/>
+                    <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" Width="150"/>
+                    <DataGridTextColumn Header="Serial" Binding="{Binding SerialNumber}" Width="130"/>
+                    <DataGridTextColumn Header="SO" Binding="{Binding OsCaption}" Width="200"/>
+                    <DataGridTextColumn Header="CPU" Binding="{Binding CpuName}" Width="200"/>
+                    <DataGridTextColumn Header="Núcleos" Binding="{Binding CpuCoresText}" Width="70"/>
+                    <DataGridTextColumn Header="RAM (GB)" Binding="{Binding TotalRamGB}" Width="80"/>
+                    <DataGridTextColumn Header="IP" Binding="{Binding Ipv4}" Width="140"/>
+                    <DataGridTextColumn Header="MAC" Binding="{Binding MacAddresses}" Width="160"/>
                     <DataGridTextColumn Header="sysName" Binding="{Binding SnmpSysName}" Width="160"/>
-                    <DataGridTextColumn Header="sysDescr" Binding="{Binding SnmpSysDescr}" Width="260"/>
-                    <DataGridTextColumn Header="Ubicación" Binding="{Binding SnmpLocation}" Width="160"/>
-                    <DataGridTextColumn Header="Contacto" Binding="{Binding SnmpContact}" Width="150"/>
-                    <DataGridTextColumn Header="Uptime" Binding="{Binding SnmpUptime}" Width="120"/>
+                    <DataGridTextColumn Header="sysDescr" Binding="{Binding SnmpSysDescr}" Width="240"/>
+                    <DataGridTextColumn Header="Ubicación" Binding="{Binding SnmpLocation}" Width="150"/>
+                    <DataGridTextColumn Header="Contacto" Binding="{Binding SnmpContact}" Width="140"/>
+                    <DataGridTextColumn Header="Uptime" Binding="{Binding SnmpUptime}" Width="110"/>
                     <DataGridTextColumn Header="Recolectado" Binding="{Binding CollectedLocalText}" Width="130"/>
                 </DataGrid.Columns>
             </DataGrid>
@@ -95,7 +107,7 @@
         <!-- Status -->
         <StatusBar Grid.Row="3" Background="Transparent" Margin="0,8,0,0">
             <StatusBarItem>
-                <TextBlock x:Name="lblStatus" Text="Presione Recolectar ahora para consultar por SNMP. No se realiza ninguna conexión automática." FontSize="11"
+                <TextBlock x:Name="lblStatus" Text="Seleccione los PCs y presione Recolectar ahora. Las credenciales WMI solo se guardan en memoria." FontSize="11"
                            Foreground="{DynamicResource Theme.Text.Secondary}"/>
             </StatusBarItem>
         </StatusBar>

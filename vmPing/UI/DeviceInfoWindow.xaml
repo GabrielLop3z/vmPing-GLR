@@ -56,6 +56,75 @@
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
 
+                <!-- WMI (PCs) -->
+                <Border Style="{StaticResource DetailCardStyle}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource DetailCardHeaderStyle}" Text="Hardware y sistema (WMI)"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*"/>
+                                <ColumnDefinition Width="3*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Fabricante"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiManufacturer"/>
+                            <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Modelo"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiModel"/>
+                            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Serial"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiSerial"/>
+                            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="UUID"/>
+                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiUuid"/>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Sistema operativo"/>
+                            <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiOs" TextWrapping="Wrap"/>
+                            <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Versión / build"/>
+                            <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiOsVersion"/>
+                            <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Arquitectura"/>
+                            <TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiArch"/>
+                            <TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Dominio"/>
+                            <TextBlock Grid.Row="7" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiDomain"/>
+                            <TextBlock Grid.Row="8" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Hostname DNS"/>
+                            <TextBlock Grid.Row="8" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiDnsName"/>
+                            <TextBlock Grid.Row="9" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Tipo de sistema"/>
+                            <TextBlock Grid.Row="9" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiSystemType"/>
+                            <TextBlock Grid.Row="10" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="CPU"/>
+                            <TextBlock Grid.Row="10" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiCpu" TextWrapping="Wrap"/>
+                            <TextBlock Grid.Row="11" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Núcleos / lógicos"/>
+                            <TextBlock Grid.Row="11" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiCpuCounts"/>
+                            <TextBlock Grid.Row="12" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="RAM / ranuras"/>
+                            <TextBlock Grid.Row="12" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiRam"/>
+                            <TextBlock Grid.Row="13" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Dirección IP"/>
+                            <TextBlock Grid.Row="13" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiIp"/>
+                            <TextBlock Grid.Row="14" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="MAC"/>
+                            <TextBlock Grid.Row="14" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiMac" TextWrapping="Wrap"/>
+                            <TextBlock Grid.Row="15" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="DHCP"/>
+                            <TextBlock Grid.Row="15" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiDhcp"/>
+                            <TextBlock Grid.Row="16" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Último arranque"/>
+                            <TextBlock Grid.Row="16" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiBoot"/>
+                            <TextBlock Grid.Row="17" Grid.Column="0" Style="{StaticResource DetailFieldStyle}" Text="Discos"/>
+                            <TextBlock Grid.Row="17" Grid.Column="1" Style="{StaticResource DetailValueStyle}" x:Name="txtWmiDisks" TextWrapping="Wrap"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
                 <!-- SNMP -->
                 <Border Style="{StaticResource DetailCardStyle}">
                     <StackPanel>
