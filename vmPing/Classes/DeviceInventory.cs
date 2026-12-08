@@ -12,10 +12,27 @@ namespace vmPing.Classes
         public string Source { get; set; }          // "SNMP" o "Sin datos"
         public bool IsReachable { get; set; }
         public bool AccessDenied { get; set; }
+        public bool CredentialsRejected { get; set; }
+        public bool TimedOut { get; set; }
         public DateTime? CollectedUtc { get; set; }
+        public string ErrorCode { get; set; }
         public string ErrorMessage { get; set; }
 
         public string IsReachableText => IsReachable ? "Disponible" : "Sin datos";
+
+        public string ErrorText
+        {
+            get
+            {
+                if (string.IsNullOrWhiteSpace(ErrorCode))
+                {
+                    return ErrorMessage ?? string.Empty;
+                }
+                return string.IsNullOrWhiteSpace(ErrorMessage)
+                    ? ErrorCode
+                    : $"{ErrorCode} - {ErrorMessage}";
+            }
+        }
 
         public string CpuCoresText => CpuCores > 0
             ? CpuCores.ToString()
@@ -69,7 +86,10 @@ namespace vmPing.Classes
                 new XElement("Alias", Alias),
                 new XElement("Source", Source),
                 new XElement("IsReachable", IsReachable),
+                new XElement("AccessDenied", AccessDenied),
+                new XElement("TimedOut", TimedOut),
                 new XElement("CollectedUtc", CollectedUtc?.ToString("o")),
+                new XElement("ErrorCode", ErrorCode),
                 new XElement("ErrorMessage", ErrorMessage),
                 new XElement("Sistema",
                     new XElement("SerialNumber", SerialNumber),
@@ -113,7 +133,6 @@ namespace vmPing.Classes
                             new XElement("Name", i.Name),
                             new XElement("Description", i.Description),
                             new XElement("MacAddress", i.MacAddress),
-                            new XElement("IpAddress", i.IpAddress),
                             new XElement("InOctets", i.InOctets),
                             new XElement("OutOctets", i.OutOctets),
                             new XElement("Status", i.Status))))));
@@ -127,6 +146,9 @@ namespace vmPing.Classes
                 Alias = (string)element.Element("Alias"),
                 Source = (string)element.Element("Source"),
                 IsReachable = (bool?)element.Element("IsReachable") ?? false,
+                AccessDenied = (bool?)element.Element("AccessDenied") ?? false,
+                TimedOut = (bool?)element.Element("TimedOut") ?? false,
+                ErrorCode = (string)element.Element("ErrorCode"),
                 ErrorMessage = (string)element.Element("ErrorMessage")
             };
 
@@ -203,7 +225,6 @@ namespace vmPing.Classes
                             Name = (string)i.Element("Name"),
                             Description = (string)i.Element("Description"),
                             MacAddress = (string)i.Element("MacAddress"),
-                            IpAddress = (string)i.Element("IpAddress"),
                             InOctets = (long?)i.Element("InOctets") ?? 0,
                             OutOctets = (long?)i.Element("OutOctets") ?? 0,
                             Status = (string)i.Element("Status")
@@ -228,7 +249,6 @@ namespace vmPing.Classes
         public string Name { get; set; }
         public string Description { get; set; }
         public string MacAddress { get; set; }
-        public string IpAddress { get; set; }
         public long InOctets { get; set; }
         public long OutOctets { get; set; }
         public string Status { get; set; }

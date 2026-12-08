@@ -17,11 +17,14 @@ namespace vmPing.UI
         private List<string> _selectedHosts;
         private List<DeviceInventory> _devices = new List<DeviceInventory>();
         private CancellationTokenSource _cancellation;
+        private bool _isCollecting;
 
         public InventoryWindow(List<string> hosts)
         {
             InitializeComponent();
             Topmost = ApplicationOptions.IsAlwaysOnTopEnabled;
+            UpdateCredentialButton();
+            Closed += (sender, e) => _cancellation?.Cancel();
 
             _allHosts = hosts ?? new List<string>();
 
@@ -63,6 +66,11 @@ namespace vmPing.UI
             return true;
         }
 
+        private void UpdateCredentialButton()
+        {
+            btnForgetCredentials.IsEnabled = InventoryCredentialStore.HasCredentials && !_isCollecting;
+        }
+
         private async System.Threading.Tasks.Task CollectAsync()
         {
             if (ApplicationOptions.InventoryWmiEnabled)
@@ -85,12 +93,17 @@ namespace vmPing.UI
                 _selectedHosts = new List<string>(_allHosts);
             }
 
+            _isCollecting = true;
+            UpdateCredentialButton();
             btnRefresh.IsEnabled = false;
             btnCancel.Visibility = Visibility.Visible;
             btnExportExcel.IsEnabled = false;
             btnExportHtml.IsEnabled = false;
+            progressBar.Value = 0;
+            lblProgress.Text = $"0 / {_selectedHosts.Count}";
 
             _cancellation?.Cancel();
+            _cancellation?.Dispose();
             _cancellation = new CancellationTokenSource();
 
             var progress = new Progress<InventoryProgress>(p =>
@@ -105,50 +118,86 @@ namespace vmPing.UI
                     : $"{p.CurrentHost} - {p.Message}";
             });
 
-            InventoryCollectionResult result;
             try
             {
-                result = await InventoryService.CollectAsync(
-                    _selectedHosts,
-                    InventoryCredentialStore.Current,
-                    progress,
-                    _cancellation.Token);
+                InventoryCollectionResult result;
+                try
+                {
+                    result = await InventoryService.CollectAsync(
+                        _selectedHosts,
+                        InventoryCredentialStore.Current,
+                        progress,
+                        _cancellation.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    lblStatus.Text = "Recolección cancelada.";
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Error al recolectar el inventario: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                if (_cancellation.IsCancellationRequested)
+                {
+                    _devices = result.Devices ?? new List<DeviceInventory>();
+                    dgInventory.ItemsSource = _devices;
+                    btnExportExcel.IsEnabled = _devices.Count > 0;
+                    btnExportHtml.IsEnabled = _devices.Count > 0;
+                    lblStatus.Text = "Recolección cancelada.";
+                    return;
+                }
+
+                _devices = result.Devices ?? new List<DeviceInventory>();
+
+                btnExportExcel.IsEnabled = _devices.Count > 0;
+                btnExportHtml.IsEnabled = _devices.Count > 0;
+                progressBar.Value = 100;
+                lblProgress.Text = $"{_devices.Count} / {_selectedHosts.Count}";
+
+                var errorCount = _devices.Count(d =>
+                    !string.IsNullOrWhiteSpace(d.ErrorCode) || !string.IsNullOrWhiteSpace(d.ErrorMessage));
+                lblSubtitle.Text = $"{_selectedHosts.Count} PC(s) seleccionados. Disponible: {_devices.Count(d => d.IsReachable)} - Sin datos: {_devices.Count(d => !d.IsReachable)} - Con error: {errorCount}";
+
+                dgInventory.ItemsSource = _devices;
+
+                if (!result.AuthenticationAborted && _devices.Count > 0)
+                {
+                    InventoryStore.Merge(_devices);
+                }
+
+                if (result.AuthenticationAborted)
+                {
+                    InventoryCredentialStore.Clear();
+                    MessageBox.Show(result.Message, "Credenciales WMI rechazadas", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    lblStatus.Text = result.Message;
+                }
+                else if (!string.IsNullOrWhiteSpace(result.Message))
+                {
+                    lblStatus.Text = result.Message;
+                }
+                else
+                {
+                    lblStatus.Text = "Recolección finalizada. Las credenciales permanecen en memoria hasta cerrar vmPing o presionar 'Olvidar credenciales'.";
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                MessageBox.Show($"Error al recolectar el inventario: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                _isCollecting = false;
                 btnRefresh.IsEnabled = true;
                 btnCancel.Visibility = Visibility.Collapsed;
-                return;
-            }
-
-            _devices = result.Devices;
-
-            btnRefresh.IsEnabled = true;
-            btnCancel.Visibility = Visibility.Collapsed;
-            btnExportExcel.IsEnabled = _devices.Count > 0;
-            btnExportHtml.IsEnabled = _devices.Count > 0;
-            progressBar.Value = 100;
-            lblProgress.Text = $"{_devices.Count} / {_selectedHosts.Count}";
-            lblSubtitle.Text = $"{_selectedHosts.Count} PC(s) seleccionados. Disponible: {_devices.Count(d => d.IsReachable)} - Sin datos: {_devices.Count(d => !d.IsReachable)}";
-
-            dgInventory.ItemsSource = _devices;
-            InventoryStore.Save(_devices);
-
-            if (result.AuthenticationAborted)
-            {
-                InventoryCredentialStore.Clear();
-                MessageBox.Show(result.Message, "Credenciales WMI rechazadas", MessageBoxButton.OK, MessageBoxImage.Warning);
-                lblStatus.Text = result.Message;
-            }
-            else
-            {
-                lblStatus.Text = "Recolección finalizada. Las credenciales permanecen en memoria hasta cerrar vmPing o presionar 'Olvidar credenciales'.";
+                UpdateCredentialButton();
             }
         }
 
         private void BtnRefresh_Click(object sender, RoutedEventArgs e)
         {
+            if (_isCollecting)
+            {
+                return;
+            }
             _ = CollectAsync();
         }
 
@@ -160,7 +209,12 @@ namespace vmPing.UI
 
         private void BtnForgetCredentials_Click(object sender, RoutedEventArgs e)
         {
+            if (_isCollecting)
+            {
+                return;
+            }
             InventoryCredentialStore.Clear();
+            UpdateCredentialButton();
             lblStatus.Text = "Credenciales WMI olvidadas. Se solicitarán nuevamente la próxima vez.";
             MessageBox.Show(this, "Se eliminaron las credenciales WMI de la memoria. La próxima recolección las solicitará de nuevo.", "Credenciales olvidadas", MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -201,7 +255,7 @@ namespace vmPing.UI
 
                     string[] headers =
                     {
-                        "Host", "Alias", "Fuente", "Estado",
+                        "Host", "Alias", "Fuente", "Estado", "Codigo error", "Mensaje error",
                         "Fabricante", "Modelo", "Serial", "SO", "CPU", "Nucleos", "RAM (GB)", "IP", "MAC",
                         "sysName", "sysDescr", "Ubicacion", "Contacto", "Uptime", "Recolectado (UTC)"
                     };
@@ -216,6 +270,8 @@ namespace vmPing.UI
                         ws.Cell(r + 2, c++).Value = d.Alias ?? string.Empty;
                         ws.Cell(r + 2, c++).Value = d.Source ?? string.Empty;
                         ws.Cell(r + 2, c++).Value = d.IsReachableText;
+                        ws.Cell(r + 2, c++).Value = d.ErrorCode ?? string.Empty;
+                        ws.Cell(r + 2, c++).Value = d.ErrorMessage ?? string.Empty;
                         ws.Cell(r + 2, c++).Value = d.Manufacturer ?? string.Empty;
                         ws.Cell(r + 2, c++).Value = d.Model ?? string.Empty;
                         ws.Cell(r + 2, c++).Value = d.SerialNumber ?? string.Empty;
@@ -262,12 +318,12 @@ namespace vmPing.UI
                 sb.AppendLine("<title>Inventario de Equipos - vmPing GLR</title>");
                 sb.AppendLine("<style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#1f2937}h1{font-size:22px}table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}th{background:#f3f4f6;position:sticky;top:0}tr:nth-child(even){background:#f9fafb}.ok{color:#047857;font-weight:bold}.nook{color:#b91c1c}</style></head><body>");
                 sb.AppendLine($"<h1>Inventario de Equipos</h1><p>Generado: {DateTime.Now:yyyy-MM-dd HH:mm:ss} - Total: {_devices.Count}</p>");
-                sb.AppendLine("<table><thead><tr><th>Host</th><th>Alias</th><th>Fuente</th><th>Estado</th><th>Fabricante</th><th>Modelo</th><th>Serial</th><th>SO</th><th>CPU</th><th>Nucleos</th><th>RAM (GB)</th><th>IP</th><th>MAC</th><th>sysName</th><th>sysDescr</th><th>Ubicacion</th><th>Contacto</th><th>Uptime</th></tr></thead><tbody>");
+                sb.AppendLine("<table><thead><tr><th>Host</th><th>Alias</th><th>Fuente</th><th>Estado</th><th>Codigo error</th><th>Mensaje error</th><th>Fabricante</th><th>Modelo</th><th>Serial</th><th>SO</th><th>CPU</th><th>Nucleos</th><th>RAM (GB)</th><th>IP</th><th>MAC</th><th>sysName</th><th>sysDescr</th><th>Ubicacion</th><th>Contacto</th><th>Uptime</th></tr></thead><tbody>");
 
                 foreach (var d in _devices)
                 {
                     var state = d.IsReachable ? "<span class='ok'>Disponible</span>" : "<span class='nook'>Sin datos</span>";
-                    sb.AppendLine($"<tr><td>{Encode(d.Host)}</td><td>{Encode(d.Alias)}</td><td>{Encode(d.Source)}</td><td>{state}</td><td>{Encode(d.Manufacturer)}</td><td>{Encode(d.Model)}</td><td>{Encode(d.SerialNumber)}</td><td>{Encode(d.OsCaption)}</td><td>{Encode(d.CpuName)}</td><td>{d.CpuCores}</td><td>{d.TotalRamGB}</td><td>{Encode(d.Ipv4)}</td><td>{Encode(d.MacAddresses)}</td><td>{Encode(d.SnmpSysName)}</td><td>{Encode(d.SnmpSysDescr)}</td><td>{Encode(d.SnmpLocation)}</td><td>{Encode(d.SnmpContact)}</td><td>{Encode(d.SnmpUptime)}</td></tr>");
+                    sb.AppendLine($"<tr><td>{Encode(d.Host)}</td><td>{Encode(d.Alias)}</td><td>{Encode(d.Source)}</td><td>{state}</td><td>{Encode(d.ErrorCode)}</td><td>{Encode(d.ErrorMessage)}</td><td>{Encode(d.Manufacturer)}</td><td>{Encode(d.Model)}</td><td>{Encode(d.SerialNumber)}</td><td>{Encode(d.OsCaption)}</td><td>{Encode(d.CpuName)}</td><td>{d.CpuCores}</td><td>{d.TotalRamGB}</td><td>{Encode(d.Ipv4)}</td><td>{Encode(d.MacAddresses)}</td><td>{Encode(d.SnmpSysName)}</td><td>{Encode(d.SnmpSysDescr)}</td><td>{Encode(d.SnmpLocation)}</td><td>{Encode(d.SnmpContact)}</td><td>{Encode(d.SnmpUptime)}</td></tr>");
                 }
 
                 sb.AppendLine("</tbody></table></body></html>");

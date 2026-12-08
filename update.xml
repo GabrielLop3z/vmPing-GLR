@@ -1,6 +1,6 @@
 <item>
-    <version>1.10.0</version>
-    <url>https://github.com/GabrielLop3z/vmPing-GLR/releases/download/v1.10.0/vmPing.zip</url>
+    <version>1.10.1</version>
+    <url>https://github.com/GabrielLop3z/vmPing-GLR/releases/download/v1.10.1/vmPing.zip</url>
     <mandatory>false</mandatory>
-    <changelog>Inventario de PCs por WMI restaurado. Las credenciales WMI se solicitan al iniciar la recoleccion y solo se mantienen en memoria; nunca se guardan en disco ni en el codigo. Antes de recolectar se muestra una lista para marcar unicamente los PCs (no servidores POS) y se valida la cuenta en unos pocos equipos, deteniendo el lote si es rechazada para evitar bloqueos. Se agregan columnas y exportacion de fabricante, modelo, serial, sistema operativo, CPU, RAM, IP y MAC.</changelog>
+    <changelog>Correcciones del inventario WMI/SNMP. Cada consulta WMI tiene un limite real de tiempo para que un equipo inaccesible no bloquee la recoleccion; los errores muestran codigo HRESULT y mensaje, y se distingue entre credenciales rechazadas, permisos WMI y timeout. SNMP se usa como respaldo cuando WMI falla, incluyendo resolucion de nombres, y se conservan los datos parciales si falla una seccion. La recoleccion se puede cancelar o cerrar sin dejar la ventana bloqueada, el inventario conserva los equipos no consultados y la API expone reachable, accessDenied, timedOut, errorCode y errorMessage.</changelog>
 </item>

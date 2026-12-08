@@ -340,7 +340,8 @@ GET /api/inventory?host=10.1.1.50
 ```
 
 El filtro `host` busca por host, DNS, alias. Incluye serial, fabricante, modelo, SO, CPU, RAM,
-IPv4, MAC, dominio y datos SNMP.
+IPv4, MAC, dominio y datos SNMP. Cada equipo expone también `reachable`, `accessDenied`,
+`timedOut`, `errorCode` y `errorMessage` para diagnosticar fallos de WMI o SNMP.
 
 ### 5.10 `GET /api/openapi.json`
 

@@ -14,20 +14,6 @@ namespace vmPing.Classes
         public string Username { get; set; }
         public SecureString Password { get; set; }
 
-        public string AccountDisplay
-        {
-            get
-            {
-                if (UseCurrentUser)
-                {
-                    return $"{Environment.UserDomainName}\\{Environment.UserName}";
-                }
-
-                var user = Username ?? string.Empty;
-                return string.IsNullOrWhiteSpace(Domain) ? user : $"{Domain}\\{user}";
-            }
-        }
-
         public void Dispose()
         {
             Password?.Dispose();

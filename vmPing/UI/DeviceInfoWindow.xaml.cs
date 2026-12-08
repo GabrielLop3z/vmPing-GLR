@@ -19,9 +19,9 @@ namespace vmPing.UI
             lblTitle.Text = displayName;
             lblHost.Text = $"Recolectado: {device.CollectedLocalText} | Fuente: {device.Source} | {device.IsReachableText}";
 
-            if (!device.IsReachable && device.ErrorMessage != null)
+            if (!string.IsNullOrWhiteSpace(device.ErrorText))
             {
-                lblHost.Text += $" | {device.ErrorMessage}";
+                lblHost.Text += $" | {device.ErrorText}";
             }
 
             lblSource.Text = device.Source ?? "Sin datos";

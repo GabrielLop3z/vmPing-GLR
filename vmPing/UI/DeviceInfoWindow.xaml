@@ -50,7 +50,7 @@
                     <TextBlock x:Name="lblSource" Text="SNMP" Foreground="White" FontSize="11" FontWeight="Bold"/>
                 </Border>
             </StackPanel>
-            <TextBlock x:Name="lblHost" Text="host" FontSize="13" Foreground="{DynamicResource Theme.Text.Secondary}"/>
+            <TextBlock x:Name="lblHost" Text="host" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource Theme.Text.Secondary}"/>
         </StackPanel>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">

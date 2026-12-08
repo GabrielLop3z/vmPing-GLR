@@ -960,13 +960,21 @@
                                    Margin="0,22,0,6"
                                    Style="{StaticResource OptionSubHeaderTextStyle}"/>
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,4,0,0">
-                            <TextBlock Width="140" Text="Timeout por equipo (seg)"/>
+                            <TextBlock Width="140" Text="Timeout por consulta (seg)"/>
                             <TextBox Name="InventoryTimeoutBox" Width="200"/>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,4,0,0">
                             <TextBlock Width="140" Text="Conexiones simultáneas"/>
                             <TextBox Name="InventoryConcurrencyBox" Width="200"/>
                         </StackPanel>
+                        <TextBlock DockPanel.Dock="Top"
+                                   Text="El timeout se aplica a cada conexión y consulta WMI, y a cada solicitud SNMP. En redes con puertos RPC dinámicos bloqueados o enlaces lentos, use 5-10 conexiones simultáneas."
+                                   Margin="0,8,0,0"
+                                   HorizontalAlignment="Left"
+                                   TextWrapping="Wrap"
+                                   Width="480"
+                                   FontSize="11"
+                                   Foreground="#6B7280"/>
                     </DockPanel>
                 </ScrollViewer>
             </TabItem>

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Management;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Lextm.SharpSnmpLib;
@@ -51,7 +52,15 @@ namespace vmPing.Classes
         {
             Ok,
             AccessDenied,
+            CredentialsRejected,
             Unreachable
+        }
+
+        private sealed class WmiProbeOutcome
+        {
+            public WmiProbeResult Result { get; set; }
+            public string ErrorCode { get; set; }
+            public string ErrorMessage { get; set; }
         }
 
         public static async Task<InventoryCollectionResult> CollectAsync(
@@ -60,13 +69,19 @@ namespace vmPing.Classes
             IProgress<InventoryProgress> progress,
             CancellationToken cancellationToken)
         {
-            var hostList = hosts.Distinct().Where(h => !string.IsNullOrWhiteSpace(h)).ToList();
+            var hostList = hosts
+                .Where(h => !string.IsNullOrWhiteSpace(h))
+                .Select(h => h.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
             var collection = new InventoryCollectionResult();
 
             if (hostList.Count == 0)
             {
                 return collection;
             }
+
+            var aliases = Alias.GetAll();
 
             // Antes de contactar a todos los equipos, validar las credenciales con unos pocos.
             // Si la cuenta es rechazada se aborta para evitar bloqueos por intentos fallidos.
@@ -83,14 +98,19 @@ namespace vmPing.Classes
 
                 // La validación puede tardar varios segundos; no bloquear el hilo de UI.
                 var preflight = await Task.Run(() => PreflightWmi(hostList, credentials)).ConfigureAwait(false);
-                if (preflight == WmiProbeResult.AccessDenied)
+                if (preflight.Result == WmiProbeResult.AccessDenied || preflight.Result == WmiProbeResult.CredentialsRejected)
                 {
                     collection.AuthenticationAborted = true;
-                    collection.Message = "Las credenciales WMI fueron rechazadas. Se detuvo la recolección antes de contactar al resto de los equipos para evitar bloqueos de cuenta.";
+                    var code = string.IsNullOrWhiteSpace(preflight.ErrorCode) ? string.Empty : $" ({preflight.ErrorCode})";
+                    var detail = string.IsNullOrWhiteSpace(preflight.ErrorMessage) ? string.Empty : $": {preflight.ErrorMessage}";
+                    var reason = preflight.Result == WmiProbeResult.CredentialsRejected
+                        ? "Las credenciales WMI fueron rechazadas"
+                        : "WMI rechazó el acceso (credenciales o permisos)";
+                    collection.Message = $"{reason}{code}{detail}. Se detuvo la recolección antes de contactar al resto de los equipos para evitar bloqueos de cuenta.";
                     return collection;
                 }
 
-                credentialsValidated = preflight == WmiProbeResult.Ok;
+                credentialsValidated = preflight.Result == WmiProbeResult.Ok;
             }
 
             var results = new ConcurrentBag<DeviceInventory>();
@@ -126,12 +146,16 @@ namespace vmPing.Classes
                             Message = "Consultando..."
                         });
 
-                        var device = await Task.Run(() => CollectHost(host, credentials), authCts.Token).ConfigureAwait(false);
+                        var device = await Task.Run(() => CollectHost(host, credentials, aliases), authCts.Token).ConfigureAwait(false);
                         results.Add(device);
 
                         // Si no se pudo validar previamente y un equipo rechaza la cuenta,
                         // detener el resto para no acumular inicios de sesión fallidos.
-                        if (device.AccessDenied && !credentialsValidated)
+                        // Un acceso denegado con SNMP exitoso puede ser un permiso WMI, no una cuenta inválida.
+                        var snmpSucceeded = device.Source != null &&
+                            device.Source.IndexOf("SNMP", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!credentialsValidated &&
+                            (device.CredentialsRejected || (device.AccessDenied && !snmpSucceeded)))
                         {
                             authAborted = true;
                             authCts.Cancel();
@@ -176,44 +200,124 @@ namespace vmPing.Classes
             return collection;
         }
 
-        private static WmiProbeResult PreflightWmi(IList<string> hosts, WmiCredentials credentials)
+        private static WmiProbeOutcome PreflightWmi(IList<string> hosts, WmiCredentials credentials)
         {
             // Probar hasta 3 equipos para distinguir "cuenta rechazada" de "equipo apagado".
             var attempts = Math.Min(3, hosts.Count);
-            var anyAccessDenied = false;
+            WmiProbeOutcome firstFailure = null;
+            WmiProbeOutcome accessDenied = null;
+            WmiProbeOutcome credentialsRejected = null;
 
             for (var i = 0; i < attempts; i++)
             {
-                var probe = TryConnectWmi(hosts[i], credentials);
-                if (probe == WmiProbeResult.Ok)
+                var probe = TryConnectWmiTimed(hosts[i], credentials);
+                if (probe.Result == WmiProbeResult.Ok)
                 {
-                    return WmiProbeResult.Ok;
+                    return probe;
                 }
-                if (probe == WmiProbeResult.AccessDenied)
+
+                if (probe.Result == WmiProbeResult.CredentialsRejected && credentialsRejected == null)
                 {
-                    anyAccessDenied = true;
+                    credentialsRejected = probe;
+                }
+
+                if (probe.Result == WmiProbeResult.AccessDenied && accessDenied == null)
+                {
+                    accessDenied = probe;
+                }
+
+                if (firstFailure == null)
+                {
+                    firstFailure = probe;
                 }
             }
 
-            return anyAccessDenied ? WmiProbeResult.AccessDenied : WmiProbeResult.Unreachable;
+            return credentialsRejected ?? accessDenied ?? firstFailure ?? new WmiProbeOutcome
+            {
+                Result = WmiProbeResult.Unreachable,
+                ErrorMessage = "No se pudo validar la conexión WMI."
+            };
         }
 
-        private static WmiProbeResult TryConnectWmi(string host, WmiCredentials credentials)
+        private static WmiProbeOutcome TryConnectWmiTimed(string host, WmiCredentials credentials)
+        {
+            WmiProbeOutcome outcome = null;
+            Exception error = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    outcome = TryConnectWmi(host, credentials);
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            thread.Start();
+            if (!thread.Join(GetWmiTimeout()))
+            {
+                return new WmiProbeOutcome
+                {
+                    Result = WmiProbeResult.Unreachable,
+                    ErrorCode = "TIMEOUT",
+                    ErrorMessage = "Tiempo de espera agotado al conectar por WMI."
+                };
+            }
+
+            if (error != null)
+            {
+                return new WmiProbeOutcome
+                {
+                    Result = WmiProbeResult.Unreachable,
+                    ErrorCode = GetErrorCode(error),
+                    ErrorMessage = DescribeException(error)
+                };
+            }
+
+            return outcome ?? new WmiProbeOutcome
+            {
+                Result = WmiProbeResult.Unreachable,
+                ErrorMessage = "No se pudo validar la conexión WMI."
+            };
+        }
+
+        private static WmiProbeOutcome TryConnectWmi(string host, WmiCredentials credentials)
         {
             try
             {
                 var options = BuildConnectionOptions(credentials, host);
                 var scope = new ManagementScope($@"\\{host}\root\cimv2", options);
                 scope.Connect();
-                return scope.IsConnected ? WmiProbeResult.Ok : WmiProbeResult.Unreachable;
+                if (scope.IsConnected)
+                {
+                    return new WmiProbeOutcome { Result = WmiProbeResult.Ok };
+                }
+
+                return new WmiProbeOutcome
+                {
+                    Result = WmiProbeResult.Unreachable,
+                    ErrorMessage = "No se pudo establecer la conexión WMI."
+                };
             }
             catch (Exception ex)
             {
-                return IsAccessDenied(ex) ? WmiProbeResult.AccessDenied : WmiProbeResult.Unreachable;
+                return new WmiProbeOutcome
+                {
+                    Result = IsCredentialsRejected(ex)
+                        ? WmiProbeResult.CredentialsRejected
+                        : IsAccessDenied(ex) ? WmiProbeResult.AccessDenied : WmiProbeResult.Unreachable,
+                    ErrorCode = GetErrorCode(ex),
+                    ErrorMessage = DescribeException(ex)
+                };
             }
         }
 
-        private static DeviceInventory CollectHost(string host, WmiCredentials credentials)
+        private static DeviceInventory CreateInventory(string host, IDictionary<string, string> aliases)
         {
             var inventory = new DeviceInventory
             {
@@ -222,18 +326,35 @@ namespace vmPing.Classes
                 CollectedUtc = DateTime.UtcNow
             };
 
-            var aliases = Alias.GetAll();
-            if (host != null && aliases.ContainsKey(host.ToLower()))
+            var aliasKey = host?.ToLowerInvariant();
+            if (aliasKey != null && aliases != null && aliases.TryGetValue(aliasKey, out var alias))
             {
-                inventory.Alias = aliases[host.ToLower()];
+                inventory.Alias = alias;
             }
 
+            return inventory;
+        }
+
+        private static DeviceInventory CollectHost(string host, WmiCredentials credentials, IDictionary<string, string> aliases)
+        {
+            var inventory = CreateInventory(host, aliases);
             bool wmiOk = false;
             bool snmpOk = false;
 
             if (ApplicationOptions.InventoryWmiEnabled)
             {
-                wmiOk = CollectWmi(host, credentials, inventory);
+                var wmiInventory = CreateInventory(host, aliases);
+                wmiOk = CollectWmiTimed(host, credentials, wmiInventory, out var wmiTimedOut);
+                if (wmiTimedOut)
+                {
+                    inventory.TimedOut = true;
+                    inventory.ErrorCode = "TIMEOUT";
+                    inventory.ErrorMessage = $"WMI: no respondió en {ApplicationOptions.InventoryTimeoutSeconds} s. Verifique RPC (135 y puertos dinámicos 49152-65535).";
+                }
+                else
+                {
+                    inventory = wmiInventory;
+                }
             }
 
             // SNMP solo como respaldo cuando WMI no respondió (PCs normalmente no exponen SNMP).
@@ -247,9 +368,21 @@ namespace vmPing.Classes
 
             if (!inventory.IsReachable)
             {
-                inventory.ErrorMessage = inventory.AccessDenied
-                    ? "Sin permisos WMI. La cuenta no puede iniciar sesión en el equipo."
-                    : "No se pudo obtener información. Verifique que el equipo esté encendido y accesible, y que las credenciales o community SNMP sean correctas.";
+                if (!ApplicationOptions.InventoryWmiEnabled && !ApplicationOptions.InventorySnmpEnabled)
+                {
+                    inventory.ErrorMessage = "WMI y SNMP están deshabilitados en Opciones > Inventario.";
+                }
+                else if (inventory.AccessDenied)
+                {
+                    if (string.IsNullOrWhiteSpace(inventory.ErrorMessage))
+                    {
+                        inventory.ErrorMessage = "Sin permisos WMI. La cuenta no puede iniciar sesión en el equipo.";
+                    }
+                }
+                else if (string.IsNullOrWhiteSpace(inventory.ErrorMessage))
+                {
+                    inventory.ErrorMessage = "No se pudo obtener información. Verifique que el equipo esté encendido y accesible, y que las credenciales o community SNMP sean correctas.";
+                }
             }
 
             return inventory;
@@ -261,7 +394,7 @@ namespace vmPing.Classes
         {
             var options = new ConnectionOptions
             {
-                Timeout = TimeSpan.FromSeconds(Math.Max(1, ApplicationOptions.InventoryTimeoutSeconds)),
+                Timeout = GetWmiTimeout(),
                 Authentication = AuthenticationLevel.PacketPrivacy
             };
 
@@ -318,153 +451,261 @@ namespace vmPing.Classes
             }
         }
 
+        private static bool CollectWmiTimed(string host, WmiCredentials credentials, DeviceInventory inventory, out bool timedOut)
+        {
+            timedOut = false;
+            var result = false;
+            Exception error = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    result = CollectWmi(host, credentials, inventory);
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            thread.Start();
+            if (!thread.Join(GetWmiTimeout()))
+            {
+                timedOut = true;
+                return false;
+            }
+
+            if (error != null)
+            {
+                SetInventoryError(inventory, error, "WMI");
+                return false;
+            }
+
+            return result;
+        }
+
         private static bool CollectWmi(string host, WmiCredentials credentials, DeviceInventory inventory)
         {
+            ManagementScope scope;
             try
             {
                 var options = BuildConnectionOptions(credentials, host);
-
-                var scope = new ManagementScope($@"\\{host}\root\cimv2", options);
+                scope = new ManagementScope($@"\\{host}\root\cimv2", options);
                 scope.Connect();
                 if (!scope.IsConnected)
                 {
+                    SetInventoryError(inventory, new System.TimeoutException("No se pudo establecer la conexión WMI."), "Conexión WMI");
                     return false;
                 }
+            }
+            catch (Exception ex)
+            {
+                SetInventoryError(inventory, ex, "Conexión WMI");
+                return false;
+            }
 
-                var data = new Dictionary<string, Dictionary<string, object>>();
+            var data = new Dictionary<string, Dictionary<string, object>>();
 
-                var queries = new Dictionary<string, Tuple<string, string[]>>
-                {
-                    ["bios"] = Tuple.Create(WmiQueryBios, new[] { "SerialNumber" }),
-                    ["product"] = Tuple.Create(WmiQueryProduct, new[] { "Vendor", "Name", "IdentifyingNumber", "UUID" }),
-                    ["system"] = Tuple.Create(WmiQuerySystem, new[] { "Manufacturer", "Model", "Domain", "TotalPhysicalMemory", "NumberOfLogicalProcessors", "SystemType", "DNSHostName" }),
-                    ["os"] = Tuple.Create(WmiQueryOs, new[] { "Caption", "Version", "BuildNumber", "OSArchitecture", "LastBootUpTime" }),
-                    ["cpu"] = Tuple.Create(WmiQueryCpu, new[] { "Name", "NumberOfCores", "NumberOfLogicalProcessors" })
-                };
+            var queries = new Dictionary<string, Tuple<string, string[]>>
+            {
+                ["bios"] = Tuple.Create(WmiQueryBios, new[] { "SerialNumber" }),
+                ["product"] = Tuple.Create(WmiQueryProduct, new[] { "Vendor", "Name", "IdentifyingNumber", "UUID" }),
+                ["system"] = Tuple.Create(WmiQuerySystem, new[] { "Manufacturer", "Model", "Domain", "TotalPhysicalMemory", "NumberOfLogicalProcessors", "SystemType", "DNSHostName" }),
+                ["os"] = Tuple.Create(WmiQueryOs, new[] { "Caption", "Version", "BuildNumber", "OSArchitecture", "LastBootUpTime" }),
+                ["cpu"] = Tuple.Create(WmiQueryCpu, new[] { "Name", "NumberOfCores", "NumberOfLogicalProcessors" })
+            };
 
-                foreach (var query in queries)
+            var anyData = false;
+            var stop = false;
+
+            foreach (var query in queries)
+            {
+                try
                 {
                     var values = QueryWmiFirst(scope, query.Value.Item1, query.Value.Item2);
                     if (values != null)
                     {
                         data[query.Key] = values;
+                        anyData = true;
                     }
                 }
-
-                // Sistema.
-                inventory.Manufacturer = Clean(WmiValue(data, "system", "Manufacturer"));
-                inventory.Model = Clean(WmiValue(data, "system", "Model"));
-                inventory.Domain = Clean(WmiValue(data, "system", "Domain"));
-                inventory.DnsHostname = Clean(WmiValue(data, "system", "DNSHostName"));
-                inventory.SystemType = Clean(WmiValue(data, "system", "SystemType"));
-                inventory.CpuLogicalProcessors = ToInt(WmiValue(data, "system", "NumberOfLogicalProcessors"));
-                var totalMemory = ToDouble(WmiValue(data, "system", "TotalPhysicalMemory"));
-                inventory.TotalRamGB = Math.Round(totalMemory / 1024.0 / 1024.0 / 1024.0, 1);
-
-                // BIOS / producto (serial, uuid).
-                inventory.Manufacturer = string.IsNullOrEmpty(inventory.Manufacturer)
-                    ? Clean(WmiValue(data, "product", "Vendor"))
-                    : inventory.Manufacturer;
-                inventory.Model = string.IsNullOrEmpty(inventory.Model)
-                    ? Clean(WmiValue(data, "product", "Name"))
-                    : inventory.Model;
-                inventory.SerialNumber = Clean(WmiValue(data, "product", "IdentifyingNumber"));
-                inventory.Uuid = Clean(WmiValue(data, "product", "UUID"));
-                if (string.IsNullOrEmpty(inventory.SerialNumber))
+                catch (Exception ex)
                 {
-                    inventory.SerialNumber = Clean(WmiValue(data, "bios", "SerialNumber"));
-                }
-
-                // OS.
-                inventory.OsCaption = Clean(WmiValue(data, "os", "Caption"));
-                inventory.OsVersion = Clean(WmiValue(data, "os", "Version"));
-                inventory.OsBuildNumber = Clean(WmiValue(data, "os", "BuildNumber"));
-                inventory.OsArchitecture = Clean(WmiValue(data, "os", "OSArchitecture"));
-                inventory.LastBootUpTime = Clean(WmiValue(data, "os", "LastBootUpTime"));
-
-                // CPU.
-                inventory.CpuName = Clean(WmiValue(data, "cpu", "Name"));
-                inventory.CpuCores = ToInt(WmiValue(data, "cpu", "NumberOfCores"));
-                if (inventory.CpuLogicalProcessors <= 0)
-                {
-                    inventory.CpuLogicalProcessors = ToInt(WmiValue(data, "cpu", "NumberOfLogicalProcessors"));
-                }
-
-                // RAM (sum of sticks).
-                using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(WmiQueryMemory)))
-                using (var collection = searcher.Get())
-                {
-                    var capacities = collection.Cast<ManagementObject>()
-                        .Select(m => ToDouble(m["Capacity"]))
-                        .ToList();
-                    if (inventory.TotalRamGB <= 0)
+                    SetInventoryError(inventory, ex, $"Consulta {query.Key}");
+                    if (IsConnectionFailure(ex) || IsAccessDenied(ex))
                     {
-                        inventory.TotalRamGB = Math.Round(capacities.Sum() / 1024.0 / 1024.0 / 1024.0, 1);
-                    }
-                    inventory.RamSlots = capacities.Count;
-                }
-
-                // Disks.
-                using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(WmiQueryDisk)))
-                using (var collection = searcher.Get())
-                {
-                    foreach (var disk in collection.Cast<ManagementObject>())
-                    {
-                        inventory.Disks.Add(new DiskInfo
-                        {
-                            Label = Clean(disk["DeviceID"]),
-                            SizeGB = Math.Round(ToDouble(disk["Size"]) / 1024.0 / 1024.0 / 1024.0, 1),
-                            FreeGB = Math.Round(ToDouble(disk["FreeSpace"]) / 1024.0 / 1024.0 / 1024.0, 1)
-                        });
+                        stop = true;
+                        break;
                     }
                 }
-
-                // Network.
-                using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(WmiQueryNet)))
-                using (var collection = searcher.Get())
-                {
-                    var macs = new List<string>();
-                    var ipv4 = new List<string>();
-                    var ipv6 = new List<string>();
-                    string dhcp = null;
-
-                    foreach (var adapter in collection.Cast<ManagementObject>())
-                    {
-                        var mac = Clean(adapter["MACAddress"]);
-                        if (!string.IsNullOrEmpty(mac))
-                        {
-                            macs.Add(mac);
-                        }
-
-                        var addresses = ToStringArray(adapter["IPAddress"]);
-                        ipv4.AddRange(addresses.Where(ip => ip.Contains(".")));
-                        ipv6.AddRange(addresses.Where(ip => ip.Contains(":")));
-
-                        if (dhcp == null)
-                        {
-                            var dhcpValue = adapter["DHCPEnabled"];
-                            dhcp = dhcpValue == null ? null : Convert.ToBoolean(dhcpValue) ? "Sí" : "No";
-                        }
-                    }
-
-                    inventory.MacAddresses = string.Join(", ", macs);
-                    inventory.Ipv4 = string.Join(", ", ipv4.Distinct());
-                    inventory.Ipv6 = string.Join(", ", ipv6.Distinct());
-                    inventory.DhcpEnabled = dhcp;
-                }
-
-                return true;
             }
-            catch (Exception ex)
+
+            // Sistema.
+            inventory.Manufacturer = Clean(WmiValue(data, "system", "Manufacturer"));
+            inventory.Model = Clean(WmiValue(data, "system", "Model"));
+            inventory.Domain = Clean(WmiValue(data, "system", "Domain"));
+            inventory.DnsHostname = Clean(WmiValue(data, "system", "DNSHostName"));
+            inventory.SystemType = Clean(WmiValue(data, "system", "SystemType"));
+            inventory.CpuLogicalProcessors = ToInt(WmiValue(data, "system", "NumberOfLogicalProcessors"));
+            var totalMemory = ToDouble(WmiValue(data, "system", "TotalPhysicalMemory"));
+            inventory.TotalRamGB = Math.Round(totalMemory / 1024.0 / 1024.0 / 1024.0, 1);
+
+            // BIOS / producto (serial, uuid).
+            inventory.Manufacturer = string.IsNullOrEmpty(inventory.Manufacturer)
+                ? Clean(WmiValue(data, "product", "Vendor"))
+                : inventory.Manufacturer;
+            inventory.Model = string.IsNullOrEmpty(inventory.Model)
+                ? Clean(WmiValue(data, "product", "Name"))
+                : inventory.Model;
+            inventory.SerialNumber = Clean(WmiValue(data, "product", "IdentifyingNumber"));
+            inventory.Uuid = Clean(WmiValue(data, "product", "UUID"));
+            if (string.IsNullOrEmpty(inventory.SerialNumber))
             {
-                inventory.AccessDenied = IsAccessDenied(ex);
-                return false;
+                inventory.SerialNumber = Clean(WmiValue(data, "bios", "SerialNumber"));
             }
+
+            // OS.
+            inventory.OsCaption = Clean(WmiValue(data, "os", "Caption"));
+            inventory.OsVersion = Clean(WmiValue(data, "os", "Version"));
+            inventory.OsBuildNumber = Clean(WmiValue(data, "os", "BuildNumber"));
+            inventory.OsArchitecture = Clean(WmiValue(data, "os", "OSArchitecture"));
+            inventory.LastBootUpTime = Clean(WmiValue(data, "os", "LastBootUpTime"));
+
+            // CPU.
+            inventory.CpuName = Clean(WmiValue(data, "cpu", "Name"));
+            inventory.CpuCores = ToInt(WmiValue(data, "cpu", "NumberOfCores"));
+            if (inventory.CpuLogicalProcessors <= 0)
+            {
+                inventory.CpuLogicalProcessors = ToInt(WmiValue(data, "cpu", "NumberOfLogicalProcessors"));
+            }
+
+            // RAM (sum of sticks).
+            if (!stop)
+            {
+                try
+                {
+                    using (var searcher = CreateSearcher(scope, WmiQueryMemory))
+                    using (var collection = searcher.Get())
+                    {
+                        var capacities = collection.Cast<ManagementObject>()
+                            .Select(m => ToDouble(m["Capacity"]))
+                            .ToList();
+                        if (inventory.TotalRamGB <= 0)
+                        {
+                            inventory.TotalRamGB = Math.Round(capacities.Sum() / 1024.0 / 1024.0 / 1024.0, 1);
+                        }
+                        inventory.RamSlots = capacities.Count;
+                        anyData = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SetInventoryError(inventory, ex, "Consulta memoria");
+                    stop = IsConnectionFailure(ex) || IsAccessDenied(ex);
+                }
+            }
+
+            // Disks.
+            if (!stop)
+            {
+                try
+                {
+                    using (var searcher = CreateSearcher(scope, WmiQueryDisk))
+                    using (var collection = searcher.Get())
+                    {
+                        foreach (var disk in collection.Cast<ManagementObject>())
+                        {
+                            inventory.Disks.Add(new DiskInfo
+                            {
+                                Label = Clean(disk["DeviceID"]),
+                                SizeGB = Math.Round(ToDouble(disk["Size"]) / 1024.0 / 1024.0 / 1024.0, 1),
+                                FreeGB = Math.Round(ToDouble(disk["FreeSpace"]) / 1024.0 / 1024.0 / 1024.0, 1)
+                            });
+                        }
+                        anyData = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SetInventoryError(inventory, ex, "Consulta discos");
+                    stop = IsConnectionFailure(ex) || IsAccessDenied(ex);
+                }
+            }
+
+            // Network.
+            if (!stop)
+            {
+                try
+                {
+                    using (var searcher = CreateSearcher(scope, WmiQueryNet))
+                    using (var collection = searcher.Get())
+                    {
+                        var macs = new List<string>();
+                        var ipv4 = new List<string>();
+                        var ipv6 = new List<string>();
+                        string dhcp = null;
+
+                        foreach (var adapter in collection.Cast<ManagementObject>())
+                        {
+                            var mac = Clean(adapter["MACAddress"]);
+                            if (!string.IsNullOrEmpty(mac))
+                            {
+                                macs.Add(mac);
+                            }
+
+                            var addresses = ToStringArray(adapter["IPAddress"]);
+                            ipv4.AddRange(addresses.Where(ip => ip.Contains(".")));
+                            ipv6.AddRange(addresses.Where(ip => ip.Contains(":")));
+
+                            if (dhcp == null)
+                            {
+                                var dhcpValue = adapter["DHCPEnabled"];
+                                dhcp = dhcpValue == null ? null : Convert.ToBoolean(dhcpValue) ? "Sí" : "No";
+                            }
+                        }
+
+                        inventory.MacAddresses = string.Join(", ", macs);
+                        inventory.Ipv4 = string.Join(", ", ipv4.Distinct());
+                        inventory.Ipv6 = string.Join(", ", ipv6.Distinct());
+                        inventory.DhcpEnabled = dhcp;
+                        anyData = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SetInventoryError(inventory, ex, "Consulta red");
+                }
+            }
+
+            if (!anyData && string.IsNullOrWhiteSpace(inventory.ErrorMessage))
+            {
+                SetInventoryError(inventory, new System.TimeoutException("No se obtuvo respuesta de las consultas WMI."), "WMI");
+            }
+
+            return anyData;
+        }
+
+        private static TimeSpan GetWmiTimeout()
+        {
+            return TimeSpan.FromSeconds(Math.Max(1, ApplicationOptions.InventoryTimeoutSeconds));
+        }
+
+        private static EnumerationOptions BuildEnumerationOptions()
+        {
+            return new EnumerationOptions { Timeout = GetWmiTimeout() };
+        }
+
+        private static ManagementObjectSearcher CreateSearcher(ManagementScope scope, string query)
+        {
+            return new ManagementObjectSearcher(scope, new ObjectQuery(query), BuildEnumerationOptions());
         }
 
         private static Dictionary<string, object> QueryWmiFirst(ManagementScope scope, string query, string[] properties)
         {
-            using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(query)))
+            using (var searcher = CreateSearcher(scope, query))
             using (var collection = searcher.Get())
             {
                 var first = collection.Cast<ManagementObject>().FirstOrDefault();
@@ -508,24 +749,15 @@ namespace vmPing.Classes
                 return true;
             }
 
-            if (ex is ManagementException management)
+            if (HasErrorCode(ex,
+                0x80070005u, // ERROR_ACCESS_DENIED
+                0x8007052Eu, // ERROR_LOGON_FAILURE
+                0x80070532u, // ERROR_PASSWORD_EXPIRED
+                0x80070533u, // ERROR_ACCOUNT_DISABLED
+                0x80070775u, // ERROR_ACCOUNT_LOCKED_OUT
+                0x80041003u)) // WBEM_E_ACCESS_DENIED
             {
-                var status = unchecked((uint)(int)management.ErrorCode);
-                var hresult = unchecked((uint)management.HResult);
-                if (status == 0x80070005u || status == 0x8007052Eu ||
-                    hresult == 0x80070005u || hresult == 0x8007052Eu)
-                {
-                    return true;
-                }
-            }
-
-            if (ex is System.Runtime.InteropServices.COMException com)
-            {
-                var code = unchecked((uint)com.HResult);
-                if (code == 0x80070005u || code == 0x8007052Eu)
-                {
-                    return true;
-                }
+                return true;
             }
 
             // Algunos proveedores devuelven mensajes localizados sin un HRESULT
@@ -538,7 +770,11 @@ namespace vmPing.Classes
                 "logon failure", "logon", "inicio de sesión", "iniciar sesión",
                 "user name or password", "nombre de usuario o la contraseña",
                 "password is incorrect", "contraseña", "bad password",
-                "credentials", "credenciales", "not authorized", "no autorizado"
+                "account is locked out", "cuenta bloqueada",
+                "account is disabled", "cuenta deshabilitada",
+                "password has expired", "contraseña ha expirado",
+                "credentials", "credenciales", "not authorized", "no autorizado",
+                "not allowed", "privilege", "privilegio"
             };
 
             if (authMarkers.Any(marker => message.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0))
@@ -549,6 +785,200 @@ namespace vmPing.Classes
             return ex.InnerException != null && IsAccessDenied(ex.InnerException);
         }
 
+        private static bool IsCredentialsRejected(Exception ex)
+        {
+            if (ex == null)
+            {
+                return false;
+            }
+
+            if (HasErrorCode(ex,
+                0x8007052Eu, // ERROR_LOGON_FAILURE
+                0x80070532u, // ERROR_PASSWORD_EXPIRED
+                0x80070533u, // ERROR_ACCOUNT_DISABLED
+                0x80070775u)) // ERROR_ACCOUNT_LOCKED_OUT
+            {
+                return true;
+            }
+
+            var message = ex.Message ?? string.Empty;
+            var authMarkers = new[]
+            {
+                "logon failure", "logon failed", "user name or password", "username or password",
+                "password is incorrect", "bad password", "account is locked out",
+                "account is disabled", "password has expired",
+                "nombre de usuario o la contraseña", "usuario o la contraseña",
+                "contraseña no son correctos", "contraseña es incorrecta", "contraseña incorrecta",
+                "cuenta bloqueada", "cuenta deshabilitada", "contraseña ha expirado"
+            };
+
+            if (authMarkers.Any(marker => message.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return true;
+            }
+
+            return ex.InnerException != null && IsCredentialsRejected(ex.InnerException);
+        }
+
+        private static bool IsTimeout(Exception ex)
+        {
+            if (ex is System.TimeoutException)
+            {
+                return true;
+            }
+
+            if (HasErrorCode(ex, 0x800705B4u)) // ERROR_TIMEOUT
+            {
+                return true;
+            }
+
+            var message = (ex?.Message ?? string.Empty).ToLowerInvariant();
+            return message.Contains("timed out") ||
+                   message.Contains("time-out") ||
+                   message.Contains("timeout") ||
+                   message.Contains("tiempo de espera");
+        }
+
+        private static bool IsConnectionFailure(Exception ex)
+        {
+            if (IsTimeout(ex))
+            {
+                return true;
+            }
+
+            if (HasErrorCode(ex,
+                0x800706BAu, // RPC_S_SERVER_UNAVAILABLE
+                0x800706BEu, // RPC_S_CALL_FAILED
+                0x800706BFu, // RPC_S_CALL_FAILED_DNE
+                0x80070035u, // ERROR_BAD_NETPATH
+                0x80070040u)) // ERROR_NETNAME_DELETED
+            {
+                return true;
+            }
+
+            var message = (ex?.Message ?? string.Empty).ToLowerInvariant();
+            return message.Contains("rpc server is unavailable") ||
+                   message.Contains("servidor rpc no está disponible") ||
+                   message.Contains("network path") ||
+                   message.Contains("ruta de red");
+        }
+
+        private static bool HasErrorCode(Exception ex, params uint[] codes)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is ManagementException management)
+                {
+                    var status = unchecked((uint)(int)management.ErrorCode);
+                    if (codes.Contains(status))
+                    {
+                        return true;
+                    }
+                }
+
+                if (current is System.Runtime.InteropServices.COMException com)
+                {
+                    var code = unchecked((uint)com.HResult);
+                    if (codes.Contains(code))
+                    {
+                        return true;
+                    }
+                }
+
+                if (current is UnauthorizedAccessException)
+                {
+                    var code = unchecked((uint)current.HResult);
+                    if (codes.Contains(code))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static string GetErrorCode(Exception ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is ManagementException management)
+                {
+                    var status = unchecked((uint)(int)management.ErrorCode);
+                    if (status != 0)
+                    {
+                        return $"0x{status:X8}";
+                    }
+                }
+
+                if (current is System.Runtime.InteropServices.COMException com)
+                {
+                    var code = unchecked((uint)com.HResult);
+                    if (code != 0)
+                    {
+                        return $"0x{code:X8}";
+                    }
+                }
+
+                if (current is UnauthorizedAccessException)
+                {
+                    var code = unchecked((uint)current.HResult);
+                    if (code != 0)
+                    {
+                        return $"0x{code:X8}";
+                    }
+                }
+
+                if (current is System.TimeoutException)
+                {
+                    return "TIMEOUT";
+                }
+            }
+
+            return null;
+        }
+
+        private static string DescribeException(Exception ex)
+        {
+            if (ex == null)
+            {
+                return "Error desconocido.";
+            }
+
+            var message = ex.Message;
+            if (string.IsNullOrWhiteSpace(message) && ex.InnerException != null)
+            {
+                message = ex.InnerException.Message;
+            }
+
+            return string.IsNullOrWhiteSpace(message) ? ex.GetType().Name : message.Trim();
+        }
+
+        private static void SetInventoryError(DeviceInventory inventory, Exception ex, string stage, string fallbackCode = null)
+        {
+            if (inventory == null)
+            {
+                return;
+            }
+
+            var code = GetErrorCode(ex) ?? fallbackCode;
+            if (!string.IsNullOrWhiteSpace(code))
+            {
+                inventory.ErrorCode = code;
+            }
+
+            var message = DescribeException(ex);
+            if (!string.IsNullOrWhiteSpace(stage))
+            {
+                message = $"{stage}: {message}";
+            }
+
+            inventory.ErrorMessage = message;
+            inventory.AccessDenied = inventory.AccessDenied || IsAccessDenied(ex);
+            inventory.CredentialsRejected = inventory.CredentialsRejected || IsCredentialsRejected(ex);
+            inventory.TimedOut = inventory.TimedOut || IsTimeout(ex);
+        }
+
         #endregion
 
         #region SNMP
@@ -557,9 +987,16 @@ namespace vmPing.Classes
         {
             try
             {
-                var endpoint = new IPEndPoint(IPAddress.Parse(host), ApplicationOptions.InventorySnmpPort);
+                var address = ResolveAddress(host);
+                if (address == null)
+                {
+                    SetSnmpError(inventory, new Exception("No se pudo resolver el nombre del equipo a una dirección IP."));
+                    return false;
+                }
+
+                var endpoint = new IPEndPoint(address, ApplicationOptions.InventorySnmpPort);
                 var community = new OctetString(ApplicationOptions.InventorySnmpCommunity ?? "public");
-                var timeout = ApplicationOptions.InventoryTimeoutSeconds * 1000;
+                var timeout = Math.Max(1000, ApplicationOptions.InventoryTimeoutSeconds * 1000);
 
                 var variables = new List<Variable>
                 {
@@ -572,6 +1009,12 @@ namespace vmPing.Classes
                 };
 
                 var reply = Messenger.Get(VersionCode.V2, endpoint, community, variables, timeout);
+                if (reply == null || reply.Count == 0)
+                {
+                    SetSnmpError(inventory, new System.TimeoutException("SNMP no devolvió datos."));
+                    return false;
+                }
+
                 var map = reply.ToDictionary(v => v.Id.ToString(), v => v.Data);
 
                 inventory.SnmpSysName = Decode(map, OidSysName.ToString());
@@ -584,9 +1027,47 @@ namespace vmPing.Classes
                 CollectSnmpInterfaces(endpoint, community, timeout, inventory);
                 return true;
             }
+            catch (Exception ex)
+            {
+                SetSnmpError(inventory, ex);
+                return false;
+            }
+        }
+
+        private static IPAddress ResolveAddress(string host)
+        {
+            if (IPAddress.TryParse(host, out var address))
+            {
+                return address;
+            }
+
+            try
+            {
+                return Dns.GetHostAddresses(host)
+                    .OrderByDescending(a => a.AddressFamily == AddressFamily.InterNetwork)
+                    .FirstOrDefault();
+            }
             catch
             {
-                return false;
+                return null;
+            }
+        }
+
+        private static void SetSnmpError(DeviceInventory inventory, Exception ex)
+        {
+            if (inventory == null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(inventory.ErrorMessage))
+            {
+                SetInventoryError(inventory, ex, "SNMP", "SNMP");
+            }
+            else
+            {
+                inventory.ErrorMessage = $"{inventory.ErrorMessage} | SNMP: {DescribeException(ex)}";
+                inventory.TimedOut = inventory.TimedOut || IsTimeout(ex);
             }
         }
 
@@ -594,7 +1075,9 @@ namespace vmPing.Classes
         {
             try
             {
+#pragma warning disable 0618
                 var table = Messenger.GetTable(VersionCode.V2, endpoint, community, OidIfTable, timeout, 20);
+#pragma warning restore 0618
 
                 var indexes = new List<int>();
                 var descriptions = new Dictionary<int, string>();
@@ -627,7 +1110,7 @@ namespace vmPing.Classes
 
                         var oid = variable.Id.ToString();
                         if (oid.EndsWith(".2." + index)) descriptions[index] = Decode(variable.Data);
-                        else if (oid.EndsWith(".1." + index)) names[index] = index.ToString();
+                        else if (oid.EndsWith(".1." + index)) names[index] = Decode(variable.Data);
                         else if (oid.EndsWith(".6." + index)) macs[index] = FormatMac(Decode(variable.Data));
                         else if (oid.EndsWith(".8." + index)) statuses[index] = Decode(variable.Data);
                         else if (oid.EndsWith(".10." + index)) inOctets[index] = ToLong(variable.Data);

@@ -34,6 +34,7 @@ namespace vmPing.UI
 
         private bool _isFullScreen = false;
         private bool _isCompactMode = false;
+        private bool _inventoryModalBusy = false;
 
         public MainWindow()
         {
@@ -1104,39 +1105,50 @@ namespace vmPing.UI
 
         private async void InventoryModal_Click(object sender, RoutedEventArgs e)
         {
-            if (ProbeDetailsModal.DataContext is Probe probe && !string.IsNullOrEmpty(probe.Hostname))
+            if (_inventoryModalBusy)
             {
-                // Reuse a cached detail if the inventory was recently collected for this host.
-                var cached = InventoryCache.Get(probe.Hostname);
-                if (cached != null)
+                return;
+            }
+
+            if (!(ProbeDetailsModal.DataContext is Probe probe) || string.IsNullOrEmpty(probe.Hostname))
+            {
+                return;
+            }
+
+            // Reuse a cached detail if the inventory was recently collected for this host.
+            var cached = InventoryCache.Get(probe.Hostname);
+            if (cached != null)
+            {
+                new DeviceInfoWindow(cached) { Owner = this }.Show();
+                return;
+            }
+
+            if (ApplicationOptions.InventoryWmiEnabled && !InventoryCredentialStore.HasCredentials)
+            {
+                var confirm = MessageBox.Show(
+                    $"¿Desea consultar el inventario WMI de '{probe.Hostname}'?\n\nNo continúe si este equipo es un servidor POS o no debe recibir intentos de conexión.",
+                    "Confirmar inventario WMI",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes)
                 {
-                    new DeviceInfoWindow(cached) { Owner = this }.Show();
                     return;
                 }
 
-                if (ApplicationOptions.InventoryWmiEnabled && !InventoryCredentialStore.HasCredentials)
+                var credentialDialog = new InventoryCredentialWindow { Owner = this };
+                if (credentialDialog.ShowDialog() != true)
                 {
-                    var confirm = MessageBox.Show(
-                        $"¿Desea consultar el inventario WMI de '{probe.Hostname}'?\n\nNo continúe si este equipo es un servidor POS o no debe recibir intentos de conexión.",
-                        "Confirmar inventario WMI",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Question);
-                    if (confirm != MessageBoxResult.Yes)
-                    {
-                        return;
-                    }
-
-                    var credentialDialog = new InventoryCredentialWindow { Owner = this };
-                    if (credentialDialog.ShowDialog() != true)
-                    {
-                        return;
-                    }
-                    InventoryCredentialStore.Set(credentialDialog.Credentials);
+                    return;
                 }
+                InventoryCredentialStore.Set(credentialDialog.Credentials);
+            }
 
-                lblPortStatus.Text = "Consultando inventario...";
-                lblPortStatus.Foreground = ThemeBrush("Theme.Text.Muted");
+            _inventoryModalBusy = true;
+            lblPortStatus.Text = "Consultando inventario...";
+            lblPortStatus.Foreground = ThemeBrush("Theme.Text.Muted");
 
+            try
+            {
                 var result = await InventoryService.CollectAsync(
                     new List<string> { probe.Hostname },
                     InventoryCredentialStore.Current,
@@ -1146,16 +1158,37 @@ namespace vmPing.UI
                 var device = result.Devices.FirstOrDefault();
                 if (device != null)
                 {
-                    InventoryCache.Set(device);
+                    if (!result.AuthenticationAborted)
+                    {
+                        InventoryStore.Merge(new[] { device });
+                    }
+
+                    // Cache only successful reads so a failure can be retried immediately.
+                    if (device.IsReachable)
+                    {
+                        InventoryCache.Set(device);
+                    }
+
                     new DeviceInfoWindow(device) { Owner = this }.Show();
                 }
 
                 if (result.AuthenticationAborted)
                 {
                     InventoryCredentialStore.Clear();
-                    MessageBox.Show(this, result.Message, "Credenciales WMI rechazadas", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(this, result.Message ?? "Las credenciales WMI fueron rechazadas.", "Credenciales WMI rechazadas", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
-
+                else if (device == null && !string.IsNullOrWhiteSpace(result.Message))
+                {
+                    Util.ShowInfo(result.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Error al consultar el inventario: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                _inventoryModalBusy = false;
                 lblPortStatus.Text = string.Empty;
             }
         }
@@ -1225,7 +1258,7 @@ namespace vmPing.UI
                             }
                         }
                     }
-                    catch (Exception ex)
+                    catch (Exception)
                     {
                          Dispatcher.Invoke(() => 
                          {

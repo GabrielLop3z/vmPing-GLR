@@ -113,3 +113,4 @@ Personalice la apariencia en **Opciones -> Interface**. Temas nuevos incluidos:
 *   **Firewall:** Si todos los pings fallan, verifique que el Firewall de Windows no esté bloqueando vmPing.exe.
 *   **Ejecución:** No requiere permisos de administrador para pings básicos, pero sí para algunas funciones avanzadas de red (como Flood Host).
 *   **WMI sin permisos:** Si el inventario o la salud muestran "Sin permisos WMI", configure credenciales en Preferencias > Inventario. vmPing no reintenta automáticamente esos equipos.
+*   **Inventario con timeout o error RPC:** Verifique que el equipo permita TCP 135 y los puertos RPC dinámicos (49152-65535). Ajuste **Timeout por consulta** en Opciones > Inventario; para switches, desactive WMI y use SNMP.
